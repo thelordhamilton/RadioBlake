@@ -1,0 +1,52 @@
+{
+  "name": "radio-blake",
+  "version": "1.0.0",
+  "description": "Radio Blake — Dark Smoked Liquid Glass Audio & Video Player",
+  "author": "Blake Hamilton",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "music-metadata": "^10.6.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.thelordhamilton.radioblake",
+    "productName": "Radio Blake",
+    "copyright": "Copyright © 2026 Radio Blake",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "app/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Radio Blake",
+      "artifactName": "RadioBlake-Setup-${version}.${ext}"
+    }
+  }
+}

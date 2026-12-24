@@ -1,0 +1,8 @@
+node_modules/
+dist/
+ios/build/
+ios/Payload/
+ios/*.xcodeproj
+*.ipa
+.DS_Store
+Thumbs.db
