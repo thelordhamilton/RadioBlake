@@ -16,8 +16,7 @@ struct ContentView: View {
             Color(red: 0.11, green: 0.31, blue: 0.85),
             Color(red: 0.23, green: 0.51, blue: 0.96),
             Color(red: 0.39, green: 0.40, blue: 0.95),
-            Color(red: 0.58, green: 0.20, blue: 0.92),
-            Color(red: 0.22, green: 0.74, blue: 0.97)
+            Color(red: 0.58, green: 0.20, blue: 0.92)
         ],
         startPoint: .leading,
         endPoint: .trailing
@@ -50,9 +49,13 @@ struct ContentView: View {
                 .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                SoundwaveWordmark(isPlaying: player.isPlaying, enabled: player.vizEnabled)
+                SoundwaveWordmark(
+                    spectrum: player.spectrum,
+                    isPlaying: player.isPlaying,
+                    enabled: player.vizEnabled
+                )
                     .padding(.top, 10)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
 
                 Spacer(minLength: 10)
 
@@ -80,22 +83,19 @@ struct ContentView: View {
                 Spacer(minLength: 14)
 
                 // Floating editorial title & artist (generous line space so p/g/y/q/j never clip)
-                HStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(player.currentItem?.title ?? "Radio Blake")
-                            .font(.system(size: 23, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.95))
-                            .lineLimit(1)
-                            .padding(.bottom, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(player.currentItem?.title ?? "Radio Blake")
+                        .font(.system(size: 23, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.95))
+                        .lineLimit(1)
+                        .padding(.bottom, 2)
 
-                        Text(player.currentItem?.artist ?? "Add media to Files › Radio Blake")
-                            .font(.system(size: 13.5, weight: .regular))
-                            .foregroundStyle(Color.white.opacity(0.56))
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    radialProgressRing
+                    Text(player.currentItem?.artist ?? "Add media to Files › Radio Blake")
+                        .font(.system(size: 13.5, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.56))
+                        .lineLimit(1)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 26)
                 .padding(.bottom, 16)
 
@@ -138,6 +138,7 @@ struct ContentView: View {
                     )
                     .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
                 }
+                .buttonStyle(.plain)
                 .padding(.bottom, 14)
             }
         }
@@ -249,27 +250,6 @@ struct ContentView: View {
             .aspectRatio(1, contentMode: .fit)
             .frame(maxWidth: 280)
         }
-    }
-
-    private var radialProgressRing: some View {
-        let ratio = player.duration > 0 ? min(1, max(0, player.currentTime / player.duration)) : 0
-        return ZStack {
-            Circle()
-                .fill(.white.opacity(0.035))
-                .overlay(Circle().stroke(.white.opacity(0.10), lineWidth: 0.75))
-            Circle()
-                .stroke(.white.opacity(0.08), lineWidth: 2.2)
-                .padding(5)
-            Circle()
-                .trim(from: 0, to: ratio)
-                .stroke(iridescent, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .padding(5)
-            Text(formatSec(player.currentTime))
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.64))
-        }
-        .frame(width: 48, height: 48)
     }
 
     private var scrubberBar: some View {

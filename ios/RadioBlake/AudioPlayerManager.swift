@@ -27,9 +27,21 @@ final class AudioPlayerManager: ObservableObject {
     @Published var isShuffle: Bool = false
     @Published var repeatMode: RepeatMode = .off
     @Published var hapticsEnabled: Bool = true
-    @Published var vizEnabled: Bool = true
+    @Published var vizEnabled: Bool = true {
+        didSet {
+            if vizEnabled, isPlaying, let item = currentItem, !item.isVideo {
+                spectrum.start { [weak self] in
+                    guard let self else { return 0 }
+                    return CMTimeGetSeconds(self.player.currentTime())
+                }
+            } else {
+                spectrum.stop()
+            }
+        }
+    }
 
     let player = AVPlayer()
+    let spectrum = AudioSpectrumAnalyzer()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var currentActivity: Activity<RadioBlakeAttributes>?
@@ -114,6 +126,7 @@ final class AudioPlayerManager: ObservableObject {
 
         let avItem = AVPlayerItem(url: item.url)
         player.replaceCurrentItem(with: avItem)
+        spectrum.load(url: item.url, isVideo: item.isVideo)
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: avItem,
@@ -138,6 +151,14 @@ final class AudioPlayerManager: ObservableObject {
         }
         player.play()
         isPlaying = true
+        if vizEnabled, let item = currentItem, !item.isVideo {
+            spectrum.start { [weak self] in
+                guard let self else { return 0 }
+                return CMTimeGetSeconds(self.player.currentTime())
+            }
+        } else {
+            spectrum.stop()
+        }
         triggerHaptic(.light)
         updateNowPlayingInfo()
         startOrUpdateLiveActivity()
@@ -147,6 +168,7 @@ final class AudioPlayerManager: ObservableObject {
     func pause() {
         player.pause()
         isPlaying = false
+        spectrum.stop()
         triggerHaptic(.light)
         updateNowPlayingInfo()
         updateLiveActivity()
