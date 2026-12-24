@@ -2,8 +2,8 @@ import AppIntents
 import Foundation
 
 // AudioPlaybackIntent executes directly inside the main RadioBlake process
-// so Play/Pause, Previous, and Next work from Home Screen widgets and the
-// Lock Screen Live Activity even on a free Apple ID without App Groups.
+// so Play/Pause, Previous, and Next work from Home Screen widgets and iOS 18+
+// Control Center controls even on a free Apple ID without App Groups.
 
 public struct TogglePlayPauseIntent: AudioPlaybackIntent {
     public static var title: LocalizedStringResource = "Play or Pause"
@@ -49,6 +49,18 @@ public struct PreviousTrackIntent: AudioPlaybackIntent {
             AudioPlayerManager.shared.previousItem()
         }
         #endif
+        return .result()
+    }
+}
+
+public struct OpenRadioBlakeIntent: AppIntent {
+    public static var title: LocalizedStringResource = "Open Radio Blake"
+    public static var description = IntentDescription("Opens the Radio Blake player.")
+    public static var openAppWhenRun: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
         return .result()
     }
 }

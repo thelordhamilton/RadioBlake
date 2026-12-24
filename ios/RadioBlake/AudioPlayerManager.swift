@@ -1,4 +1,3 @@
-import ActivityKit
 import AVFoundation
 import Foundation
 import MediaPlayer
@@ -44,7 +43,7 @@ final class AudioPlayerManager: ObservableObject {
     let spectrum = AudioSpectrumAnalyzer()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
-    private var currentActivity: Activity<RadioBlakeAttributes>?
+    private var widgetDiscAngle: Double = 0
 
     private init() {
         configureAudioSession()
@@ -106,7 +105,6 @@ final class AudioPlayerManager: ObservableObject {
                     if d.isFinite && d > 0 { self.duration = d }
                 }
                 self.updateNowPlayingInfo()
-                self.updateLiveActivity()
             }
         }
     }
@@ -161,8 +159,7 @@ final class AudioPlayerManager: ObservableObject {
         }
         triggerHaptic(.light)
         updateNowPlayingInfo()
-        startOrUpdateLiveActivity()
-        syncWidgetState()
+        syncWidgetState(stepRotation: true)
     }
 
     func pause() {
@@ -171,8 +168,7 @@ final class AudioPlayerManager: ObservableObject {
         spectrum.stop()
         triggerHaptic(.light)
         updateNowPlayingInfo()
-        updateLiveActivity()
-        syncWidgetState()
+        syncWidgetState(stepRotation: false)
     }
 
     func togglePlayPause() {
@@ -184,7 +180,7 @@ final class AudioPlayerManager: ObservableObject {
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
         currentTime = clamped
         updateNowPlayingInfo()
-        updateLiveActivity()
+        syncWidgetState(stepRotation: false)
     }
 
     func skip(by seconds: TimeInterval) {
@@ -264,54 +260,24 @@ final class AudioPlayerManager: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    private func syncWidgetState() {
+    private func syncWidgetState(stepRotation: Bool = false) {
         guard let item = currentItem else { return }
+        if stepRotation {
+            widgetDiscAngle = (widgetDiscAngle + 45).truncatingRemainder(dividingBy: 360)
+        }
         let prog = duration > 0 ? min(1, max(0, currentTime / duration)) : 0
         let snap = WidgetSnapshot(
             title: item.title,
             artist: item.artist,
             isPlaying: isPlaying,
             progress: prog,
-            artworkFilename: nil
+            artworkFilename: nil,
+            rotationDegrees: widgetDiscAngle
         )
         SharedWidgetState.save(snap, artworkData: item.artworkData)
         WidgetCenter.shared.reloadAllTimelines()
-    }
-
-    private func startOrUpdateLiveActivity() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled, let item = currentItem else { return }
-        let prog = duration > 0 ? min(1, max(0, currentTime / duration)) : 0
-        let state = RadioBlakeAttributes.ContentState(
-            title: item.title,
-            artist: item.artist,
-            isPlaying: isPlaying,
-            progress: prog,
-            elapsed: currentTime,
-            duration: duration
-        )
-        if let existing = currentActivity {
-            Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
-        } else {
-            let attrs = RadioBlakeAttributes(appName: "Radio Blake")
-            currentActivity = try? Activity.request(
-                attributes: attrs,
-                content: ActivityContent(state: state, staleDate: nil),
-                pushType: nil
-            )
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
         }
-    }
-
-    private func updateLiveActivity() {
-        guard let existing = currentActivity, let item = currentItem else { return }
-        let prog = duration > 0 ? min(1, max(0, currentTime / duration)) : 0
-        let state = RadioBlakeAttributes.ContentState(
-            title: item.title,
-            artist: item.artist,
-            isPlaying: isPlaying,
-            progress: prog,
-            elapsed: currentTime,
-            duration: duration
-        )
-        Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
     }
 }

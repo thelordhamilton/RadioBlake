@@ -1,27 +1,55 @@
 import Foundation
 
-// Ready for future paid Apple Developer App Groups without requiring them today.
-// On a free Apple ID (Sideloadly), no App Group entitlement is embedded, so
-// UserDefaults(suiteName:) safely returns nil and defaults are displayed cleanly.
-public struct WidgetSnapshot: Codable, Equatable {
+// When signed with a paid Apple Developer account ($99/yr), add the App Group
+// entitlement `group.com.thelordhamilton.radioblake` to both RadioBlake and
+// RadioBlakeWidget targets in ios/project.yml. Home Screen widgets and Control
+// Center controls immediately sync live track title, artist, album art,
+// play/pause symbol state, and discrete disc rotation angles.
+//
+// On a free Apple ID (Sideloadly), App Groups cannot be provisioned, so
+// UserDefaults(suiteName:) safely returns nil and default artwork / controls
+// remain crisp and interactive via AudioPlaybackIntent.
+public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var title: String
     public var artist: String
     public var isPlaying: Bool
     public var progress: Double
     public var artworkFilename: String?
+    public var rotationDegrees: Double
+
+    public init(
+        title: String,
+        artist: String,
+        isPlaying: Bool,
+        progress: Double,
+        artworkFilename: String?,
+        rotationDegrees: Double = 0
+    ) {
+        self.title = title
+        self.artist = artist
+        self.isPlaying = isPlaying
+        self.progress = progress
+        self.artworkFilename = artworkFilename
+        self.rotationDegrees = rotationDegrees
+    }
 
     public static let placeholder = WidgetSnapshot(
         title: "Radio Blake",
         artist: "Ready to play",
         isPlaying: false,
         progress: 0,
-        artworkFilename: nil
+        artworkFilename: nil,
+        rotationDegrees: 0
     )
 }
 
 public enum SharedWidgetState {
     public static let appGroupID = "group.com.thelordhamilton.radioblake"
-    private static let key = "rb_widget_snapshot_v1"
+    private static let key = "rb_widget_snapshot_v2"
+
+    public static var isAppGroupAvailable: Bool {
+        UserDefaults(suiteName: appGroupID) != nil
+    }
 
     public static func save(_ snapshot: WidgetSnapshot, artworkData: Data? = nil) {
         guard let defaults = UserDefaults(suiteName: appGroupID) else { return }

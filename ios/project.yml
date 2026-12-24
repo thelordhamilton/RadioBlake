@@ -26,7 +26,6 @@ targets:
         UIUserInterfaceStyle: Dark
         UIBackgroundModes:
           - audio
-        NSSupportsLiveActivities: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UIRequiresFullScreen: true
@@ -63,7 +62,6 @@ targets:
     dependencies:
       - sdk: SwiftUI.framework
       - sdk: WidgetKit.framework
-      - sdk: ActivityKit.framework
       - sdk: AppIntents.framework
     settings:
       base:
