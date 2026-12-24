@@ -9,6 +9,21 @@ contextBridge.exposeInMainWorld('radioBlake', {
   chooseFolder: () => ipcRenderer.invoke('library:chooseFolder'),
   getPathForFile: (file) => (webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : file.path),
   windowControl: (action) => ipcRenderer.send('window:control', action),
+  // Live Floating Desktop Widget Pill IPC
+  sendPlaybackState: (state) => ipcRenderer.send('playback:update', state),
+  sendWidgetCommand: (cmd) => ipcRenderer.send('widget:command', cmd),
+  getWidgetVisible: () => ipcRenderer.invoke('widget:getVisible'),
+  setWidgetVisible: (visible) => ipcRenderer.invoke('widget:setVisible', visible),
+  onPlaybackState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('playback:state', listener);
+    return () => ipcRenderer.removeListener('playback:state', listener);
+  },
+  onWidgetCommand: (callback) => {
+    const listener = (_event, cmd) => callback(cmd);
+    ipcRenderer.on('widget:command', listener);
+    return () => ipcRenderer.removeListener('widget:command', listener);
+  },
   onLibraryUpdated: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('library:updated', listener);

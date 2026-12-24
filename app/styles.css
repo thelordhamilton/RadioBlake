@@ -680,19 +680,11 @@ body.is-playing .cinema-play-orb .ic-pause { display: block; }
   bottom: 0;
   width: 0%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #1d4ed8 0%, #3b82f6 22%, #6366f1 48%, #9333ea 74%, #38bdf8 100%);
-  background-size: 240% 100%;
-  animation: liquidFlow 5.8s linear infinite;
+  background: linear-gradient(90deg, #1d4ed8 0%, #3b82f6 28%, #6366f1 58%, #9333ea 84%, #a855f7 100%);
   box-shadow:
-    0 0 10px rgba(79, 70, 229, 0.52),
-    0 0 20px rgba(147, 51, 234, 0.24),
-    inset 0 0.8px 0.6px rgba(255, 255, 255, 0.68);
+    0 0 10px rgba(79, 70, 229, 0.48),
+    inset 0 0.8px 0.6px rgba(255, 255, 255, 0.66);
   pointer-events: none;
-}
-
-@keyframes liquidFlow {
-  0% { background-position: 0% 50%; }
-  100% { background-position: 240% 50%; }
 }
 
 .glass-droplet {
@@ -845,8 +837,8 @@ body.is-playing .deck-play .ic-pause { display: block; }
   position: fixed;
   bottom: 14px;
   left: 50%;
-  transform: translateX(-50%);
-  z-index: 8;
+  translate: -50% 0;
+  z-index: 12;
   width: min(228px, calc(100% - 72px));
   padding: 5px 16px 7px;
   border-radius: 999px;
@@ -860,15 +852,15 @@ body.is-playing .deck-play .ic-pause { display: block; }
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  transition: transform 0.22s ease, opacity 0.24s ease;
+  transition: scale 0.16s ease, opacity 0.22s ease, background-color 0.18s ease;
 }
 
-.library-handle:hover { transform: translateX(-50%) translateY(-1px); }
+.library-handle:hover { background: var(--glass-3); }
+.library-handle:active { scale: 0.96; }
 
 body.drawer-open .library-handle {
   opacity: 0;
   pointer-events: none;
-  transform: translateX(-50%) translateY(14px);
 }
 
 .handle-grip {
@@ -1370,10 +1362,10 @@ body.settings-open .settings-sheet {
 }
 
 @keyframes hapticDetent {
-  0% { transform: scale(1); }
-  38% { transform: scale(0.92); }
-  72% { transform: scale(1.03); }
-  100% { transform: scale(1); }
+  0% { scale: 1; }
+  38% { scale: 0.93; }
+  72% { scale: 1.02; }
+  100% { scale: 1; }
 }
 
 /* ==================== DROP OVERLAY ==================== */

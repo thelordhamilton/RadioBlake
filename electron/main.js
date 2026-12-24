@@ -24,10 +24,19 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow = null;
+let widgetWindow = null;
+let widgetVisible = true;
 let watchFolder = null;
 let watcher = null;
 let scanDebounce = null;
 let mmPromise = null;
+let latestPlaybackState = {
+  title: 'Radio Blake',
+  artist: 'Place media in your Radio Blake folder',
+  artwork: null,
+  isPlaying: false,
+  progress: 0
+};
 
 // In-memory metadata cache keyed by absolute file path -> { signature, track }
 const metadataCache = new Map();
@@ -69,27 +78,38 @@ function getConfigPath() {
   return path.join(app.getPath('userData'), 'config.json');
 }
 
-function loadWatchFolder() {
+function loadConfig() {
   const defaultFolder = path.join(app.getPath('music'), 'Radio Blake');
   try {
     const raw = fs.readFileSync(getConfigPath(), 'utf-8');
     const cfg = JSON.parse(raw);
-    if (cfg && typeof cfg.watchFolder === 'string' && cfg.watchFolder.trim()) {
-      return cfg.watchFolder;
-    }
+    return {
+      watchFolder: (cfg && typeof cfg.watchFolder === 'string' && cfg.watchFolder.trim()) ? cfg.watchFolder : defaultFolder,
+      showWidget: typeof cfg?.showWidget === 'boolean' ? cfg.showWidget : true,
+      widgetBounds: cfg?.widgetBounds || null
+    };
   } catch {
-    // First run or unreadable config -> use default
+    return { watchFolder: defaultFolder, showWidget: true, widgetBounds: null };
   }
-  return defaultFolder;
 }
 
-function saveWatchFolder(folder) {
+function loadWatchFolder() {
+  return loadConfig().watchFolder;
+}
+
+function saveConfig(patch = {}) {
   try {
+    const cur = loadConfig();
+    const next = { ...cur, ...patch };
     fs.mkdirSync(path.dirname(getConfigPath()), { recursive: true });
-    fs.writeFileSync(getConfigPath(), JSON.stringify({ watchFolder: folder }, null, 2), 'utf-8');
+    fs.writeFileSync(getConfigPath(), JSON.stringify(next, null, 2), 'utf-8');
   } catch (err) {
     console.error('Failed to save config:', err);
   }
+}
+
+function saveWatchFolder(folder) {
+  saveConfig({ watchFolder: folder });
 }
 
 function ensureWatchFolder(folder) {
@@ -363,14 +383,68 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, '..', 'app', 'index.html'));
   mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximized', true));
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window:maximized', false));
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.close();
+  });
+}
+
+function createWidgetWindow(savedBounds = null) {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.show();
+    return;
+  }
+  const { screen } = require('electron');
+  const display = screen.getPrimaryDisplay().workArea;
+  const w = 312;
+  const h = 76;
+  const defaultX = display.x + display.width - w - 20;
+  const defaultY = display.y + display.height - h - 20;
+
+  widgetWindow = new BrowserWindow({
+    width: w,
+    height: h,
+    x: typeof savedBounds?.x === 'number' ? savedBounds.x : defaultX,
+    y: typeof savedBounds?.y === 'number' ? savedBounds.y : defaultY,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: widgetVisible,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  widgetWindow.loadFile(path.join(__dirname, '..', 'app', 'widget.html'));
+  widgetWindow.on('moved', () => {
+    if (!widgetWindow || widgetWindow.isDestroyed()) return;
+    const [x, y] = widgetWindow.getPosition();
+    saveConfig({ widgetBounds: { x, y } });
+  });
+  widgetWindow.on('closed', () => {
+    widgetWindow = null;
+  });
+  widgetWindow.webContents.on('did-finish-load', () => {
+    widgetWindow?.webContents.send('playback:state', latestPlaybackState);
+  });
 }
 
 app.whenReady().then(() => {
-  watchFolder = loadWatchFolder();
+  const cfg = loadConfig();
+  watchFolder = cfg.watchFolder;
+  widgetVisible = cfg.showWidget;
   ensureWatchFolder(watchFolder);
 
-  // Serve indexed audio/video files AND embedded/sidecar album covers cleanly with Range seeking support
-  protocol.handle('rb-media', (request) => {
+  // Serve indexed audio/video files AND embedded/sidecar album covers with CORS headers
+  // so both real Web Audio FFT analysis and album-art color sampling work reliably.
+  protocol.handle('rb-media', async (request) => {
     try {
       const url = new URL(request.url);
       const id = url.pathname.replace(/^\/+/, '');
@@ -381,7 +455,8 @@ app.whenReady().then(() => {
           status: 200,
           headers: {
             'Content-Type': entry.mime,
-            'Cache-Control': 'public, max-age=3600'
+            'Cache-Control': 'public, max-age=3600',
+            'Access-Control-Allow-Origin': '*'
           }
         });
       }
@@ -392,7 +467,14 @@ app.whenReady().then(() => {
       const headers = new Headers();
       const range = request.headers.get('range');
       if (range) headers.set('range', range);
-      return net.fetch(pathToFileURL(filePath).href, { headers });
+      const upstream = await net.fetch(pathToFileURL(filePath).href, { headers });
+      const resHeaders = new Headers(upstream.headers);
+      resHeaders.set('Access-Control-Allow-Origin', '*');
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: resHeaders
+      });
     } catch {
       return new Response('Invalid media request', { status: 400 });
     }
@@ -460,7 +542,43 @@ app.whenReady().then(() => {
     }
   });
 
+  ipcMain.on('playback:update', (_event, payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    latestPlaybackState = { ...latestPlaybackState, ...payload };
+    if (widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.webContents.send('playback:state', latestPlaybackState);
+    }
+  });
+
+  ipcMain.on('widget:command', (_event, cmd) => {
+    if (cmd === 'focus') {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      return;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('widget:command', cmd);
+    }
+  });
+
+  ipcMain.handle('widget:getVisible', async () => widgetVisible);
+  ipcMain.handle('widget:setVisible', async (_event, visible) => {
+    widgetVisible = Boolean(visible);
+    saveConfig({ showWidget: widgetVisible });
+    if (widgetVisible) {
+      createWidgetWindow(loadConfig().widgetBounds);
+      widgetWindow?.show();
+    } else if (widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.hide();
+    }
+    return widgetVisible;
+  });
+
   createWindow();
+  createWidgetWindow(cfg.widgetBounds);
   startWatching();
 
   app.on('activate', () => {

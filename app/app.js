@@ -4,7 +4,8 @@
   const api = window.radioBlake;
   const audio = document.getElementById('audio');
   const video = document.getElementById('video');
-  const RADIAL_CIRCUMFERENCE = 2 * Math.PI * 21;
+  audio.crossOrigin = 'anonymous';
+  video.crossOrigin = 'anonymous';
 
   const els = {
     refractionMap: document.getElementById('refraction-map'),
@@ -25,8 +26,6 @@
     // Meta
     trackTitle: document.getElementById('track-title'),
     trackArtist: document.getElementById('track-artist'),
-    radialProgress: document.getElementById('radial-progress'),
-    radialTime: document.getElementById('radial-time'),
     emptyActions: document.getElementById('empty-actions'),
     btnEmptyOpen: document.getElementById('btn-empty-open'),
 
@@ -66,6 +65,7 @@
     btnSettingsClose: document.getElementById('btn-settings-close'),
     settingsSheet: document.getElementById('settings-sheet'),
     btnHapticToggle: document.getElementById('btn-haptic-toggle'),
+    btnWidgetToggle: document.getElementById('btn-widget-toggle'),
     btnVizToggle: document.getElementById('btn-viz-toggle'),
     settingsFolderPath: document.getElementById('settings-folder-path'),
     btnSettingsOpenFolder: document.getElementById('btn-settings-open-folder'),
@@ -75,6 +75,7 @@
 
   const SPEEDS = [1, 1.25, 1.5, 2];
   const DEFAULT_ART = 'assets/rb-dark.jpg';
+  const WORD_CHARS = [...'RADIO BLAKE'];
 
   const state = {
     folderPath: '',
@@ -95,10 +96,12 @@
     settingsOpen: false,
     hapticsEnabled: localStorage.getItem('rb-haptics') !== '0',
     vizEnabled: localStorage.getItem('rb-viz') !== '0',
+    widgetVisible: true,
     angle: 0,
     angularVelocity: 0,
     lastFrame: 0,
-    hudTimer: null
+    hudTimer: null,
+    lastWidgetSync: 0
   };
 
   const TARGET_SPIN_DEG_PER_SEC = 360 / 24;
@@ -122,7 +125,6 @@
     const img = ctx.createImageData(size, size);
     const d = img.data;
     const half = size / 2;
-
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const nx = (x - half) / half;
@@ -156,13 +158,11 @@
     }
   }
 
-  // ==================== LIVE SOUNDWAVE-TYPOGRAPHY VISUALIZER WORDMARK ====================
-  // Renders "RADIO BLAKE" itself out of crisp liquid-glass acoustic slices/bars
-  // that react in real time to Web Audio FFT frequency data when playing!
+  // ==================== REAL WEB AUDIO FFT LETTER VISUALIZER ====================
   let audioCtx = null;
   let analyser = null;
   let freqData = null;
-  let connectedMedia = new WeakSet();
+  const connectedMedia = new WeakSet();
 
   function ensureAudioGraph(mediaEl) {
     try {
@@ -171,224 +171,159 @@
       if (!audioCtx) {
         audioCtx = new AC();
         analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.78;
+        analyser.fftSize = 256; // 128 crisp bins
+        analyser.smoothingTimeConstant = 0.72;
         freqData = new Uint8Array(analyser.frequencyBinCount);
         analyser.connect(audioCtx.destination);
       }
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(() => {});
-      }
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       if (!connectedMedia.has(mediaEl)) {
         const src = audioCtx.createMediaElementSource(mediaEl);
         src.connect(analyser);
         connectedMedia.add(mediaEl);
       }
-    } catch {
-      // Keep running gracefully with subtle harmonic idle fallback
+    } catch (err) {
+      console.warn('Web Audio visualizer init:', err.message);
     }
   }
 
   let waveCtx = null;
-  let wordMaskCanvas = null;
-  let maskW = 0;
-  let maskH = 0;
-  let barCount = 96;
-  let barProfile = [];
-  let glyphMinX = 0;
-  let glyphMaxX = 0;
+  let cw = 0;
+  let ch = 0;
+  let dpr = 1;
+  let charMetrics = [];
+  let wordLeft = 0;
+  let wordRight = 0;
+  let smoothChars = new Float32Array(WORD_CHARS.length);
+  let smoothSide = new Float32Array(18);
 
-  function buildWordMask(w, h) {
-    maskW = w;
-    maskH = h;
-    wordMaskCanvas = document.createElement('canvas');
-    wordMaskCanvas.width = w;
-    wordMaskCanvas.height = h;
-    const mctx = wordMaskCanvas.getContext('2d');
-    mctx.clearRect(0, 0, w, h);
-
-    // Draw crisp geometric RADIO BLAKE glyph silhouette
-    mctx.fillStyle = '#ffffff';
-    mctx.textAlign = 'center';
-    mctx.textBaseline = 'middle';
-    const fontSize = Math.round(Math.min(34, w * 0.088));
-    mctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif`;
-    const spaced = 'RADIO  BLAKE';
-    const metrics = mctx.measureText(spaced);
-    glyphMinX = Math.max(0, w / 2 - metrics.width / 2 - 6);
-    glyphMaxX = Math.min(w, w / 2 + metrics.width / 2 + 6);
-    mctx.fillText(spaced, w / 2, h / 2 + 1);
-
-    // Precompute vertical density envelope per soundwave bar
-    const px = mctx.getImageData(0, 0, w, h).data;
-    barProfile = [];
-    for (let i = 0; i < barCount; i++) {
-      const cx = Math.floor(((i + 0.5) / barCount) * w);
-      let top = h;
-      let bottom = 0;
-      let hits = 0;
-      for (let y = 0; y < h; y++) {
-        const a = px[(y * w + cx) * 4 + 3];
-        if (a > 70) {
-          if (y < top) top = y;
-          if (y > bottom) bottom = y;
-          hits++;
-        }
-      }
-      // Subtle mirrored acoustic waveform flank outside word bounds
-      const dist = Math.abs((i / (barCount - 1)) - 0.5) * 2;
-      const flank = dist > 0.72
-        ? Math.max(0.08, (1 - (dist - 0.72) / 0.30) * (0.28 + 0.18 * Math.sin(i * 1.4)))
-        : 0;
-      barProfile.push({
-        hasGlyph: hits > 0,
-        span: hits > 0 ? Math.max(0.28, (bottom - top) / h) : flank
-      });
-    }
-  }
-
-  function initWaveLogo() {
+  function layoutWordmark() {
     const canvas = els.waveCanvas;
     if (!canvas) return;
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    const rect = canvas.getBoundingClientRect();
+    cw = Math.max(300, Math.round(rect.width * dpr));
+    ch = Math.max(58, Math.round(rect.height * dpr));
+    canvas.width = cw;
+    canvas.height = ch;
     waveCtx = canvas.getContext('2d');
 
-    const resize = () => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(300, Math.round(rect.width * dpr));
-      const h = Math.max(58, Math.round(rect.height * dpr));
-      canvas.width = w;
-      canvas.height = h;
-      barCount = Math.max(76, Math.min(116, Math.round(rect.width / 3.9)));
-      buildWordMask(w, h);
-    };
+    const fontSize = Math.round(Math.min(28 * dpr, cw * 0.068));
+    const tracking = fontSize * 0.16;
+    waveCtx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif`;
 
-    resize();
-    window.addEventListener('resize', resize);
+    // Measure every single character for exact centered placement
+    const widths = WORD_CHARS.map((chItem) => (chItem === ' ' ? fontSize * 0.42 : waveCtx.measureText(chItem).width));
+    const totalWidth = widths.reduce((sum, w) => sum + w, 0) + tracking * (WORD_CHARS.length - 1);
+    let cursor = (cw - totalWidth) / 2;
+    wordLeft = cursor;
+    wordRight = cursor + totalWidth;
+
+    charMetrics = WORD_CHARS.map((char, i) => {
+      const w = widths[i];
+      const cx = cursor + w / 2;
+      cursor += w + tracking;
+      return { char, cx, w, fontSize };
+    });
   }
 
-  function drawWaveWordmark(nowSec) {
-    if (!waveCtx || !wordMaskCanvas || !maskW) return;
+  function drawWaveWordmark() {
+    if (!waveCtx || !cw || !charMetrics.length) return;
     const ctx = waveCtx;
-    const w = maskW;
-    const h = maskH;
-    const midY = h / 2;
+    const midY = ch / 2;
+    ctx.clearRect(0, 0, cw, ch);
 
-    ctx.clearRect(0, 0, w, h);
-
-    // Pull live FFT bins if playing
-    let hasLiveSignal = false;
-    if (analyser && freqData && state.isPlaying && state.vizEnabled) {
+    const active = state.isPlaying && state.vizEnabled && analyser && freqData;
+    if (active) {
       analyser.getByteFrequencyData(freqData);
-      for (let k = 0; k < 24; k++) {
-        if (freqData[k] > 2) { hasLiveSignal = true; break; }
+    }
+
+    const fontSize = charMetrics[0].fontSize;
+    ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Real FFT frequency band mapping for side acoustic bars (mirrored left & right)
+    const sideCount = smoothSide.length;
+    const pad = 12 * dpr;
+    const leftAvail = Math.max(0, wordLeft - pad);
+    const rightAvail = Math.max(0, cw - wordRight - pad);
+
+    if (leftAvail > 18 * dpr && rightAvail > 18 * dpr) {
+      const barW = Math.max(1.5 * dpr, 2 * dpr);
+      const leftStep = leftAvail / sideCount;
+      const rightStep = rightAvail / sideCount;
+
+      for (let i = 0; i < sideCount; i++) {
+        // Low-to-high FFT bins mirrored out from wordmark edges
+        const bin = Math.min(72, Math.floor(Math.pow(i / sideCount, 1.15) * 60) + 1);
+        const raw = active ? (freqData[bin] / 255) : 0;
+        smoothSide[i] += (raw - smoothSide[i]) * (raw > smoothSide[i] ? 0.55 : 0.16);
+        const v = smoothSide[i];
+
+        const taper = Math.max(0.18, 1 - (i / sideCount) * 0.72);
+        const halfH = Math.max(1.2 * dpr, v * (ch * 0.36) * taper + (active ? 1.5 * dpr : 1.0 * dpr));
+
+        // Left side (inner edge = index 0 closest to R, outer edge fades out)
+        const lx = wordLeft - pad * 0.65 - i * leftStep - barW / 2;
+        const rx = wordRight + pad * 0.65 + i * rightStep - barW / 2;
+
+        const alpha = active ? (0.28 + v * 0.72) * taper : 0.20 * taper;
+        const barGrad = ctx.createLinearGradient(0, midY - halfH, 0, midY + halfH);
+        barGrad.addColorStop(0, `rgba(96, 165, 250, ${alpha.toFixed(3)})`);
+        barGrad.addColorStop(0.5, `rgba(240, 245, 255, ${Math.min(1, alpha + 0.12).toFixed(3)})`);
+        barGrad.addColorStop(1, `rgba(167, 139, 250, ${alpha.toFixed(3)})`);
+        ctx.fillStyle = barGrad;
+
+        ctx.beginPath();
+        ctx.roundRect(lx, midY - halfH, barW, halfH * 2, barW / 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.roundRect(rx, midY - halfH, barW, halfH * 2, barW / 2);
+        ctx.fill();
       }
     }
 
-    // 1) Draw sculpted glass acoustic bars that literally carry the RADIO BLAKE silhouette
-    const step = w / barCount;
-    const barW = Math.max(1.8, step * 0.44);
+    // Individual SOLID letters of "RADIO BLAKE" — completely solid when paused,
+    // each letter physically reacting to its own real FFT frequency band when playing!
+    const letterGrad = ctx.createLinearGradient(wordLeft, 0, wordRight, 0);
+    letterGrad.addColorStop(0.0, '#93c5fd');
+    letterGrad.addColorStop(0.45, '#f8fafc');
+    letterGrad.addColorStop(1.0, '#c4b5fd');
 
-    // Moving iridescent liquid-glass gradient across the soundwave typography
-    const shift = Math.sin(nowSec * 0.55) * w * 0.14;
-    const grad = ctx.createLinearGradient(shift, 0, w + shift, 0);
-    grad.addColorStop(0.0, 'rgba(98, 197, 248, 0.35)');
-    grad.addColorStop(0.24, 'rgba(186, 222, 255, 0.96)');
-    grad.addColorStop(0.50, 'rgba(255, 255, 255, 0.98)');
-    grad.addColorStop(0.76, 'rgba(167, 139, 250, 0.94)');
-    grad.addColorStop(1.0, 'rgba(196, 132, 252, 0.35)');
+    charMetrics.forEach((m, idx) => {
+      if (m.char === ' ') return;
 
-    ctx.fillStyle = grad;
-
-    for (let i = 0; i < barCount; i++) {
-      const p = barProfile[i];
-      const distNorm = Math.abs(i / (barCount - 1) - 0.5) * 2;
-      const binIdx = Math.min(90, Math.floor((1 - Math.abs(distNorm - 0.15)) * 42) + (i % 7));
-      let energy = 0;
-
-      if (state.isPlaying && state.vizEnabled) {
-        if (hasLiveSignal && freqData) {
-          energy = (freqData[binIdx] || 0) / 255;
-        } else {
-          // Graceful alive harmonic pulse if codec hides FFT samples
-          energy = 0.25 + 0.32 * Math.abs(Math.sin(nowSec * 4.2 + i * 0.31)) * Math.abs(Math.cos(nowSec * 2.1 - i * 0.14));
-        }
-      } else {
-        // Serene whisper-calm liquid glass breath while paused
-        energy = 0.06 + 0.06 * Math.sin(nowSec * 1.45 + i * 0.24);
+      // Map each letter across bass (left) -> mids (center) -> treble (right)
+      const binStart = Math.floor((idx / WORD_CHARS.length) * 44) + 1;
+      let raw = 0;
+      if (active) {
+        let sum = 0;
+        for (let b = 0; b < 4; b++) sum += freqData[binStart + b] || 0;
+        raw = (sum / (4 * 255));
       }
+      smoothChars[idx] += (raw - smoothChars[idx]) * (raw > smoothChars[idx] ? 0.58 : 0.18);
+      const energy = smoothChars[idx];
 
-      const x = i * step + (step - barW) / 2;
+      // Subtle, premium audio-reactive vertical stretch + lift (never distorted or cheesy!)
+      const scaleY = active ? 1 + energy * 0.42 : 1;
+      const scaleX = active ? 1 + energy * 0.05 : 1;
 
-      if (p.hasGlyph) {
-        // Crisp glyph slice height gently swells with audio energy
-        const baseHalf = h * (0.28 + energy * 0.21);
-        const top = midY - baseHalf;
-        const barH = baseHalf * 2;
-        ctx.beginPath();
-        ctx.roundRect(x, top, barW, barH, barW / 2);
-        ctx.fill();
+      ctx.save();
+      ctx.translate(m.cx, midY);
+      ctx.scale(scaleX, scaleY);
+      if (active && energy > 0.08) {
+        ctx.shadowColor = idx < 5 ? 'rgba(96, 165, 250, 0.72)' : 'rgba(167, 139, 250, 0.72)';
+        ctx.shadowBlur = energy * 14 * dpr;
       } else {
-        // Flowing outer soundwave filaments hugging the wordmark
-        const taper = Math.max(0.15, 1 - Math.pow(distNorm, 2.6));
-        const wave = 0.5 + 0.5 * Math.sin(nowSec * (state.isPlaying ? 5.2 : 1.4) + i * 0.52);
-        const halfH = Math.max(1.8, h * (0.045 + p.span * 0.22 + energy * 0.30 * wave) * taper);
-        ctx.globalAlpha = 0.55 + energy * 0.35;
-        ctx.beginPath();
-        ctx.roundRect(x, midY - halfH, barW, halfH * 2, barW / 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
       }
-    }
-
-    // 2) Mask the inner bars tightly through the crisp RADIO BLAKE glyph silhouette
-    // while leaving the outer flanking soundwave needles floating freely!
-    ctx.save();
-    ctx.globalCompositeOperation = 'source-atop';
-    const sheen = ctx.createLinearGradient(0, 0, 0, h);
-    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-    sheen.addColorStop(0.5, 'rgba(186, 208, 255, 0.72)');
-    sheen.addColorStop(1, 'rgba(147, 118, 250, 0.88)');
-    ctx.fillStyle = sheen;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-
-    // Carve crisp letterforms so the wordmark reads instantly as sculpted soundwave typography
-    const temp = document.createElement('canvas');
-    temp.width = w;
-    temp.height = h;
-    const tctx = temp.getContext('2d');
-    tctx.drawImage(canvas_ref_or_ctx(ctx), 0, 0);
-
-    // Build clean masked composite: outer wave bars + glyph-sculpted center bars
-    ctx.clearRect(0, 0, w, h);
-    // Keep outer flank soundwaves crisp
-    ctx.save();
-    ctx.drawImage(temp, 0, 0);
-    // Clear exact measured word box, then redraw center bars clipped strictly to RADIO BLAKE letters
-    ctx.clearRect(glyphMinX, 0, glyphMaxX - glyphMinX, h);
-    ctx.restore();
-
-    const glyphLayer = document.createElement('canvas');
-    glyphLayer.width = w;
-    glyphLayer.height = h;
-    const gctx = glyphLayer.getContext('2d');
-    gctx.drawImage(wordMaskCanvas, 0, 0);
-    gctx.globalCompositeOperation = 'source-in';
-    gctx.drawImage(temp, 0, 0);
-
-    // Soft glass refraction glow beneath the soundwave letters
-    ctx.save();
-    ctx.shadowColor = 'rgba(99, 102, 241, 0.50)';
-    ctx.shadowBlur = state.isPlaying ? 14 : 8;
-    ctx.drawImage(glyphLayer, 0, 0);
-    ctx.restore();
-    // Sharp crisp specular pass on top
-    ctx.drawImage(glyphLayer, 0, 0);
-  }
-
-  function canvas_ref_or_ctx(ctx) {
-    return ctx.canvas;
+      ctx.fillStyle = letterGrad;
+      ctx.fillText(m.char, 0, 1);
+      ctx.restore();
+    });
   }
 
   // ==================== PALETTE & ARTWORK ====================
@@ -468,6 +403,7 @@
     const probe = document.createElement('video');
     probe.muted = true;
     probe.preload = 'metadata';
+    probe.crossOrigin = 'anonymous';
     probe.src = item.mediaUrl;
     const done = () => { probe.removeAttribute('src'); probe.load(); };
     probe.addEventListener('loadeddata', () => {
@@ -488,13 +424,12 @@
     probe.addEventListener('error', done, { once: true });
   }
 
-  // ==================== MAIN ANIMATION LOOP (SPIN + VISUALIZER) ====================
+  // ==================== MAIN 60FPS LOOP (SPIN + REAL FFT VISUALIZER) ====================
   function frameTick(now) {
     if (!state.lastFrame) state.lastFrame = now;
     const dt = Math.min(0.05, (now - state.lastFrame) / 1000);
     state.lastFrame = now;
 
-    // Slow turntable rotation with coast-to-stop inertia
     const shouldSpin = state.activeMedia === 'audio' && (state.isPlaying || state.items.length === 0);
     const targetVel = shouldSpin ? (state.isPlaying ? TARGET_SPIN_DEG_PER_SEC : TARGET_SPIN_DEG_PER_SEC * 0.34) : 0;
     state.angularVelocity += (targetVel - state.angularVelocity) * Math.min(1, dt * (state.isPlaying ? 3.0 : 2.0));
@@ -503,9 +438,7 @@
       els.discRotor.style.transform = `rotate(${state.angle.toFixed(2)}deg)`;
     }
 
-    // Live soundwave-typography wordmark
-    drawWaveWordmark(now / 1000);
-
+    drawWaveWordmark();
     requestAnimationFrame(frameTick);
   }
 
@@ -527,7 +460,7 @@
     });
   }
 
-  // ==================== HELPERS ====================
+  // ==================== HELPERS & WIDGET SYNC ====================
   function formatTime(sec) {
     if (!Number.isFinite(sec) || sec <= 0) return '0:00';
     const total = Math.floor(sec);
@@ -537,6 +470,23 @@
   function shortFolder(fullPath) {
     if (!fullPath) return 'Music\\Radio Blake';
     return fullPath.split(/[\\/]/).filter(Boolean).slice(-2).join('\\');
+  }
+
+  function pushWidgetState(force = false) {
+    const now = performance.now();
+    if (!force && now - state.lastWidgetSync < 180) return;
+    state.lastWidgetSync = now;
+    const item = currentItem();
+    const el = activeEl();
+    const dur = el.duration || item?.duration || 0;
+    const prog = dur > 0 ? Math.min(1, Math.max(0, (el.currentTime || 0) / dur)) : 0;
+    api.sendPlaybackState({
+      title: item ? item.title : 'Radio Blake',
+      artist: item ? item.artist : 'Ready',
+      artwork: item ? (item.artwork || null) : null,
+      isPlaying: state.isPlaying,
+      progress: prog
+    });
   }
 
   function getFilteredSortedItems() {
@@ -560,8 +510,8 @@
   }
 
   function sectionKey(item) {
-    const ch = (state.sortMode === 'artist' ? item.artist : item.title).trim().charAt(0).toUpperCase();
-    return /[A-Z]/.test(ch) ? ch : '#';
+    const chKey = (state.sortMode === 'artist' ? item.artist : item.title).trim().charAt(0).toUpperCase();
+    return /[A-Z]/.test(chKey) ? chKey : '#';
   }
 
   function wakeVideoHud() {
@@ -569,9 +519,7 @@
     if (state.hudTimer) clearTimeout(state.hudTimer);
     if (state.activeMedia === 'video' && state.isPlaying) {
       state.hudTimer = setTimeout(() => {
-        if (state.isPlaying && state.activeMedia === 'video') {
-          els.cinemaFrame.classList.add('hud-hidden');
-        }
+        if (state.isPlaying && state.activeMedia === 'video') els.cinemaFrame.classList.add('hud-hidden');
       }, 2400);
     }
   }
@@ -584,8 +532,7 @@
     els.seekTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
     els.timeCurrent.textContent = formatTime(cur);
     els.timeTotal.textContent = formatTime(dur);
-    els.radialTime.textContent = formatTime(cur);
-    els.radialProgress.style.strokeDashoffset = String(RADIAL_CIRCUMFERENCE * (1 - pct / 100));
+    pushWidgetState(false);
   }
 
   function renderCurrent() {
@@ -613,7 +560,7 @@
         const art = item.artwork || DEFAULT_ART;
         els.albumArt.dataset.fallbackUsed = '0';
         els.albumArt.classList.toggle('is-rb-default', isDefault);
-        els.albumArt.src = art;
+        if (els.albumArt.getAttribute('src') !== art) els.albumArt.src = art;
         if (isDefault) applyDefaultPalette();
         else extractPalette(art);
       } else {
@@ -636,6 +583,7 @@
     }
 
     syncPlayingClass();
+    pushWidgetState(true);
     renderLibrary();
   }
 
@@ -643,6 +591,7 @@
     document.body.classList.toggle('is-playing', state.isPlaying);
     els.btnPlay.setAttribute('aria-label', state.isPlaying ? 'Pause' : 'Play');
     if (state.activeMedia === 'video') wakeVideoHud();
+    pushWidgetState(true);
   }
 
   function renderLibrary() {
@@ -830,6 +779,10 @@
     els.btnHapticToggle.setAttribute('aria-checked', String(state.hapticsEnabled));
     els.btnVizToggle.classList.toggle('active', state.vizEnabled);
     els.btnVizToggle.setAttribute('aria-checked', String(state.vizEnabled));
+    if (els.btnWidgetToggle) {
+      els.btnWidgetToggle.classList.toggle('active', state.widgetVisible);
+      els.btnWidgetToggle.setAttribute('aria-checked', String(state.widgetVisible));
+    }
   }
 
   function toggleFullscreen() {
@@ -879,7 +832,7 @@
     renderCurrent();
   }
 
-  // ==================== HAPTIC TOUCH ENGINE ====================
+  // ==================== HAPTIC TOUCH ENGINE (NEVER BREAKS FIXED POSITIONING) ====================
   let hapticCtx = null;
 
   function playGlassTick(firm = false) {
@@ -915,23 +868,28 @@
       if (!state.hapticsEnabled) return;
       const target = e.target.closest(sel);
       if (!target) return;
+
       playGlassTick(target.matches('.deck-play, .cinema-play-orb, .library-handle'));
       target.classList.remove('haptic-pulse');
       void target.offsetWidth;
       target.classList.add('haptic-pulse');
 
-      target.classList.add('haptic-target');
-      const r = target.getBoundingClientRect();
-      const rip = document.createElement('span');
-      rip.className = 'haptic-ripple';
-      const sz = Math.max(r.width, r.height);
-      rip.style.width = `${sz}px`;
-      rip.style.height = `${sz}px`;
-      rip.style.left = `${e.clientX - r.left}px`;
-      rip.style.top = `${e.clientY - r.top}px`;
-      target.appendChild(rip);
-      rip.addEventListener('animationend', () => rip.remove(), { once: true });
-      setTimeout(() => rip.remove(), 550);
+      // NEVER apply position: relative (.haptic-target) to position: fixed/absolute controls!
+      const pos = getComputedStyle(target).position;
+      if (pos !== 'fixed' && pos !== 'absolute') {
+        target.classList.add('haptic-target');
+        const r = target.getBoundingClientRect();
+        const rip = document.createElement('span');
+        rip.className = 'haptic-ripple';
+        const sz = Math.max(r.width, r.height);
+        rip.style.width = `${sz}px`;
+        rip.style.height = `${sz}px`;
+        rip.style.left = `${e.clientX - r.left}px`;
+        rip.style.top = `${e.clientY - r.top}px`;
+        target.appendChild(rip);
+        rip.addEventListener('animationend', () => rip.remove(), { once: true });
+        setTimeout(() => rip.remove(), 550);
+      }
     }, { passive: true });
   }
 
@@ -1020,6 +978,12 @@
       localStorage.setItem('rb-viz', state.vizEnabled ? '1' : '0');
       syncSettingsToggles();
     });
+    if (els.btnWidgetToggle) {
+      els.btnWidgetToggle.addEventListener('click', async () => {
+        state.widgetVisible = await api.setWidgetVisible(!state.widgetVisible);
+        syncSettingsToggles();
+      });
+    }
 
     els.filterButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1069,19 +1033,31 @@
       }
     });
 
+    // Commands coming from the persistent floating Windows widget pill
+    api.onWidgetCommand((cmd) => {
+      if (cmd === 'toggle') togglePlay();
+      else if (cmd === 'prev') stepItem(-1);
+      else if (cmd === 'next') stepItem(1);
+    });
+
     api.onLibraryUpdated((snapshot) => applySnapshot(snapshot));
   }
 
   // ==================== BOOT ====================
   async function init() {
     installRefractionFilter();
-    initWaveLogo();
+    layoutWordmark();
+    window.addEventListener('resize', layoutWordmark);
     setupDomeParallax();
     setupDragDrop();
     bindEvents();
     setupHapticTouch();
-    syncSettingsToggles();
     updateVolumeUI();
+
+    try {
+      state.widgetVisible = await api.getWidgetVisible();
+    } catch { /* default true */ }
+    syncSettingsToggles();
 
     els.albumArt.addEventListener('error', () => {
       if (els.albumArt.dataset.fallbackUsed !== '1') {
